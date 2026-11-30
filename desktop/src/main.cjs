@@ -352,13 +352,14 @@ app.whenReady().then(() => {
   register('clipboard:read',async()=>{const text=await clipboard.readText();if(text.length>8000000)throw new Error('El contenido del portapapeles supera el límite permitido.');return text;});
   register('connections:list', () => connections.list());
   register('connections:export', (passphrase) => exclusive(async () => {
-    const profiles=await connections.list(), groups=await connections.groups(), passwords=[];
+    const profiles=await connections.list(), groups=await connections.groups(), passwords=[], sshPasswords=[];
     for (const profile of profiles) if (await credentials.has(profile.id)) passwords.push({id:profile.id,password:await credentials.get(profile.id)});
-    const content=await encryptPackage({format:'LQTAC Connections',version:1,profiles,groups,passwords},passphrase);
+    for(const profile of profiles)if(profile.method==='ssh'&&profile.sshAuth==='password'&&await credentials.hasSSH(profile.id))sshPasswords.push({id:profile.id,password:await credentials.getSSH(profile.id)});
+    const content=await encryptPackage({format:'LQTAC Connections',version:1,profiles,groups,passwords,sshPasswords},passphrase);
     const chosen=await dialog.showSaveDialog(window,{title:'Exportar conexiones y grupos',defaultPath:'dbFox-conexiones.foxdb',filters:[{name:'Conexiones dbFox',extensions:['foxdb']}]});
     if(chosen.canceled)return null;
     await fs.writeFile(chosen.filePath,content,{mode:0o600});
-    return {profiles:profiles.length,groups:groups.length,passwords:passwords.length};
+    return {profiles:profiles.length,groups:groups.length,passwords:passwords.length,sshPasswords:sshPasswords.length};
   }, {allowPending:true}));
   register('connections:import-prepare', async passphrase => {
     pendingConnectionImport=null;
@@ -368,7 +369,7 @@ app.whenReady().then(() => {
     const payload=await decryptPackage(await fs.readFile(file,'utf8'),passphrase), token=randomUUID();
     const current=JSON.stringify([await connections.list(),await connections.groups(),await credentials.read()]);
     pendingConnectionImport={token,payload,current,expires:Date.now()+300000};
-    return {token,profiles:payload.profiles.length,groups:payload.groups.length,passwords:payload.passwords.length};
+    return {token,profiles:payload.profiles.length,groups:payload.groups.length,passwords:payload.passwords.length,sshPasswords:payload.sshPasswords?.length||0};
   });
   register('connections:import-cancel', token => { if(pendingConnectionImport?.token===token)pendingConnectionImport=null; });
   register('connections:import-finish', token => exclusive(async () => {
@@ -380,8 +381,8 @@ app.whenReady().then(() => {
     return restorePackage(connections,credentials,pending.payload);
   }));
   register('connections:save', profile => connections.save(profile));
-  register('connections:forget-credential', async id => { await connections.validateIds([id]); await credentials.remove([id]); return true; });
-  register('connections:credential-status', async id => ({saved:await credentials.has(id),available:safeStorage.isEncryptionAvailable()}));
+  register('connections:forget-credential', async id => { await connections.validateIds([id]); await credentials.removeProfiles([id]); return true; });
+  register('connections:credential-status', async id => ({saved:await credentials.has(id),sshSaved:await credentials.hasSSH(id),available:safeStorage.isEncryptionAvailable()}));
   register('connections:duplicate', async id => {
     const original=(await connections.list()).find(item=>item.id===id); if(!original)throw Error('No se encuentra el perfil de conexión.');
     const duplicate=await connections.save({...original,id:undefined,name:(original.name+' (copia)').slice(0,255)});
@@ -399,7 +400,7 @@ app.whenReady().then(() => {
   register('connections:disconnect', key => exclusive(async () => { closeSession(key); return databaseStatus(); }, {allowPending:true}));
   register('connections:remove', ids => exclusive(async () => {
     const removed = await connections.remove(ids);
-    await credentials.remove(removed);
+    await credentials.removeProfiles(removed);
     for (const id of removed) closeSession(id);
     return databaseStatus();
   }));
@@ -407,6 +408,7 @@ app.whenReady().then(() => {
     const profile = (await connections.list()).find(item => item.id === id);
     if (!profile) throw new Error('No se encuentra el perfil de conexión.');
     if(profile.method==='ssh'&&profile.sshAuth==='password') {
+      if(sshPassword===null||sshPassword===undefined)sshPassword=await credentials.getSSH(id);
       if(typeof sshPassword!=='string'||sshPassword.length>4096)throw Error('Introduce una contraseña SSH válida.');
       profile.sshPassword=sshPassword;
     }
@@ -416,11 +418,14 @@ app.whenReady().then(() => {
     if (typeof password !== 'string' || password.length > 4096) throw new Error('Contraseña no válida.');
     const next=await Driver.open(profile,password);authentication.set(next,{profile,password});return {profile,next};
   }
-  register('connections:connect', (id, password, remember, sshPassword) => exclusive(async () => {
+  register('connections:connect', (id, password, remember, sshPassword, rememberSSH) => exclusive(async () => {
     rememberActive();
     if (sessions.get(id)?.adapter.alive !== false && sessions.has(id)) return selectSession(id);
     const { profile, next } = await openProfile(id, password, sshPassword);
-    try { if (remember === true && password !== null) await credentials.set(id, password); else if (remember === false) await credentials.remove([id]); } catch (error) { next.close(); throw error; }
+    try {
+      if (remember === true && password !== null) await credentials.set(id, password); else if (remember === false) await credentials.remove([id]);
+      if(profile.method==='ssh'&&profile.sshAuth==='password'){if(rememberSSH===true)await credentials.setSSH(id,profile.sshPassword);else if(rememberSSH===false)await credentials.remove(['ssh:'+id]);}
+    } catch (error) { next.close(); throw error; }
     return activate(next, profile.name, profile.engine, profile.id);
   }, {allowPending:true}));
   register('connections:test', async (id, password, sshPassword) => {

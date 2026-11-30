@@ -47,7 +47,7 @@ function summarize(backup, skippedPasswords = 0) {
   const names = Object.keys(backup.files), parse = name => { try { return JSON.parse(backup.files[name]); } catch { return null; } };
   return {
     appVersion: backup.appVersion, exportedAt: backup.exportedAt,
-    profiles: backup.connections.profiles.length, groups: backup.connections.groups.length, passwords: backup.connections.passwords.length, skippedPasswords,
+    profiles: backup.connections.profiles.length, groups: backup.connections.groups.length, passwords: backup.connections.passwords.length, sshPasswords:backup.connections.sshPasswords?.length||0, skippedPasswords,
     dashboards: names.filter(name => name.startsWith('dashboards/')).length,
     favorites: Array.isArray(parse('sql-favorites.json')) ? parse('sql-favorites.json').length : 0,
     sqlFiles: names.includes('sql-file-references.json') ? (Array.isArray(parse('sql-file-references.json')) ? parse('sql-file-references.json').length : 1) : 0,
@@ -58,8 +58,9 @@ function summarize(backup, skippedPasswords = 0) {
 async function readIfExists(file) { try { return await fs.readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } }
 
 async function collectBackup(directory, connections, credentials, localState, appVersion) {
-  const profiles = await connections.list(), groups = await connections.groups(), passwords = []; let skippedPasswords = 0;
+  const profiles = await connections.list(), groups = await connections.groups(), passwords = [], sshPasswords=[]; let skippedPasswords = 0;
   for (const profile of profiles) {
+    if(profile.method==='ssh'&&profile.sshAuth==='password'&&await credentials.hasSSH(profile.id)){try{sshPasswords.push({id:profile.id,password:await credentials.getSSH(profile.id)});}catch{skippedPasswords++;}}
     if (!(await credentials.has(profile.id))) continue;
     // A password saved on another machine or Windows account cannot be decrypted here: export the rest.
     try { passwords.push({ id: profile.id, password: await credentials.get(profile.id) }); } catch { skippedPasswords++; }
@@ -68,7 +69,7 @@ async function collectBackup(directory, connections, credentials, localState, ap
   for (const name of SINGLE_FILES) { const content = await readIfExists(path.join(directory, name)); if (content !== null) files[name] = content; }
   let entries = []; try { entries = await fs.readdir(path.join(directory, 'dashboards')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   for (const entry of entries) { const name = 'dashboards/' + entry; if (DASHBOARD_FILE.test(name)) files[name] = await fs.readFile(path.join(directory, 'dashboards', entry), 'utf8'); }
-  const backup = validateBackup({ format: FORMAT, version: 1, appVersion, exportedAt: new Date().toISOString(), connections: { format: 'LQTAC Connections', version: 1, profiles, groups, passwords }, files, localStorage: localState });
+  const backup = validateBackup({ format: FORMAT, version: 1, appVersion, exportedAt: new Date().toISOString(), connections: { format: 'LQTAC Connections', version: 1, profiles, groups, passwords, sshPasswords }, files, localStorage: localState });
   return { backup, summary: summarize(backup, skippedPasswords) };
 }
 async function encryptBackup(backup, passphrase) {

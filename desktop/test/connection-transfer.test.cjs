@@ -9,6 +9,17 @@ const {encryptPackage,decryptPackage,restorePackage}=require('../src/connection-
 const storage={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from('encrypted:'+s),decryptString:b=>b.toString().slice(10)};
 const profile={id:'profile-1',engine:'mysql',name:'Servidor',host:'10.0.0.1',port:3306,username:'user',database:'db',tls:true};
 const payload={format:'LQTAC Connections',version:1,profiles:[profile],groups:[{id:'group-1',name:'Equipo',connectionIds:['profile-1']}],passwords:[{id:'profile-1',password:'servidor secreto'}]};
+
+test('SSH passwords round trip encrypted independently, duplicate and remove with profiles',async()=>{
+ const ssh={...profile,method:'ssh',sshAuth:'password',sshHost:'ssh.example',sshUser:'tunnel',sshPort:22,sshKeyPath:'',sshFingerprint:''};
+ const value={...payload,profiles:[ssh],passwords:[],sshPasswords:[{id:profile.id,password:'ssh-secret'}]};
+ const encrypted=await encryptPackage(value,'secure-file-password');assert.ok(!encrypted.includes('ssh-secret'));
+ const decoded=await decryptPackage(encrypted,'secure-file-password');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dbfox-ssh-transfer-'));
+ try{const store=new ConnectionStore(dir),secret=new CredentialStore(dir,storage);const result=await restorePackage(store,secret,decoded);assert.equal(result.sshPasswords,1);assert.equal(await secret.has(profile.id),false);assert.equal(await secret.getSSH(profile.id),'ssh-secret');await secret.copy(profile.id,'copy');assert.equal(await secret.getSSH('copy'),'ssh-secret');await secret.removeProfiles([profile.id]);assert.equal(await secret.hasSSH(profile.id),false);assert.equal(await secret.getSSH('copy'),'ssh-secret');assert.ok(!(await fs.readFile(secret.file,'utf8')).includes('ssh-secret'));}
+ finally{await fs.rm(dir,{recursive:true,force:true});}
+ await assert.rejects(encryptPackage({...value,sshPasswords:[...value.sshPasswords,...value.sshPasswords]},'secure-file-password'),/SSH/);
+});
 test('encrypted portable package protects data, detects tampering and restores profiles, groups and passwords',async()=>{
  const encoded=await encryptPackage(payload,'una clave segura');
  assert.ok(!encoded.includes('servidor secreto')); assert.ok(!encoded.includes('10.0.0.1'));

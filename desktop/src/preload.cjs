@@ -62,7 +62,7 @@ contextBridge.exposeInMainWorld('lqtac', Object.freeze({
   activateConnection: key => ipcRenderer.invoke('connections:activate', key),
   disconnectConnection: key => ipcRenderer.invoke('connections:disconnect', key),
   removeConnections: ids => ipcRenderer.invoke('connections:remove', ids),
-  connectProfile: (id, password, remember, sshPassword) => ipcRenderer.invoke('connections:connect', id, password, remember, sshPassword),
+  connectProfile: (id, password, remember, sshPassword, rememberSSH) => ipcRenderer.invoke('connections:connect', id, password, remember, sshPassword, rememberSSH),
   testProfile: (id, password, sshPassword) => ipcRenderer.invoke('connections:test', id, password, sshPassword),
   disconnect: () => ipcRenderer.invoke('database:disconnect'),
   catalog: () => ipcRenderer.invoke('database:catalog'),

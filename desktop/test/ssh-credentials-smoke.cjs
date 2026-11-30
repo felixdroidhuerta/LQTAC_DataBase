@@ -1,0 +1,23 @@
+const {app,BrowserWindow,dialog}=require('electron'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {startMySQLFixture}=require('./mysql-fixture.cjs'),{MySQLAdapter}=require('../src/adapters/mysql.cjs');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dbfox-ssh-credentials-')),file=path.join(dir,'connections.foxdb');app.setPath('userData',dir);app.disableHardwareAcceleration();
+let attempts=0;const open=MySQLAdapter.open;MySQLAdapter.open=async(profile,password)=>{if(profile.method==='ssh'){assert.equal(profile.sshPassword,'ssh-test-secret');attempts++;}return open({...profile,method:'tcp'},password);};
+dialog.showSaveDialog=async()=>({canceled:false,filePath:file});dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+app.on('browser-window-created',(_e,w)=>{w.hide();w.webContents.setBackgroundThrottling(false);});require('../src/main.cjs');const timer=setTimeout(()=>app.exit(1),40000);
+app.whenReady().then(async()=>{const w=BrowserWindow.getAllWindows()[0],fixture=await startMySQLFixture(),js=code=>w.webContents.executeJavaScript(code);const until=condition=>js(`new Promise((resolve,reject)=>{let start=Date.now();function poll(){if(${condition})return resolve();if(Date.now()-start>9000)return reject(Error('Timeout: '+${JSON.stringify(condition)}));setTimeout(poll,30)}poll()})`);try{
+ if(w.webContents.isLoading())await new Promise(r=>w.webContents.once('did-finish-load',r));
+ const profile=await js(`window.lqtac.saveConnection(${JSON.stringify({...fixture.profile,name:'SSH guardada',method:'ssh',sshAuth:'password',sshHost:'ssh.example',sshUser:'tunnel'})})`),id=JSON.stringify(profile.id);
+ await js(`document.querySelector('[data-view=connections]').click()`);await until(`document.querySelector('.profile-row .primary')`);await js(`document.querySelector('.profile-row .primary').click()`);await until(`document.querySelector('#credentials-dialog').open`);
+ assert.equal(await js(`document.querySelector('#remember-ssh-password').checked`),false);
+ await js(`document.querySelector('#connection-password').value='fixture-test-password';document.querySelector('#ssh-password').value='ssh-test-secret';document.querySelector('#remember-password').checked=true;document.querySelector('#remember-ssh-password').checked=true;document.querySelector('#credentials-form').requestSubmit()`);await until(`!document.querySelector('#credentials-dialog').open`);
+ assert.equal((await js(`window.lqtac.credentialStatus(${id})`)).sshSaved,true);assert.ok(!fs.readFileSync(path.join(dir,'credentials.json'),'utf8').includes('ssh-test-secret'));
+ await js(`window.lqtac.disconnectConnection(${id}).then(()=>document.querySelector('[data-view=connections]').click())`);await until(`document.querySelector('.profile-row .primary')?.textContent==='Conectar'`);await js(`document.querySelector('.profile-row .primary').click()`);await until(`document.querySelector('.profile-row .pill')?.textContent==='Conectado'`);assert.equal(await js(`document.querySelector('#credentials-dialog').open`),false);assert.ok(attempts>=2);
+ await js(`window.lqtac.disconnectConnection(${id})`);
+ const summary=await js(`window.lqtac.exportConnections('secure-file-password')`);assert.equal(summary.sshPasswords,1);assert.ok(!fs.readFileSync(file,'utf8').includes('ssh-test-secret'));
+ await js(`window.lqtac.forgetCredential(${id})`);assert.equal((await js(`window.lqtac.credentialStatus(${id})`)).sshSaved,false);
+ const prepared=await js(`window.lqtac.prepareConnectionImport('secure-file-password')`);assert.equal(prepared.sshPasswords,1);await js(`window.lqtac.finishConnectionImport(${JSON.stringify(prepared.token)})`);await js(`window.lqtac.connectProfile(${id},null,true,null,true)`);
+ await js(`window.lqtac.disconnectConnection(${id})`);
+ const duplicate=await js(`window.lqtac.duplicateConnection(${id})`);assert.equal((await js(`window.lqtac.credentialStatus(${JSON.stringify(duplicate.id)})`)).sshSaved,true);
+ await js(`window.lqtac.connectProfile(${id},null,true,null,false).then(()=>window.lqtac.disconnectConnection(${id}))`);assert.equal((await js(`window.lqtac.credentialStatus(${id})`)).sshSaved,false);assert.equal((await js(`window.lqtac.credentialStatus(${id})`)).saved,true);
+ console.log('PASS: SSH opt-in, encrypted storage, automatic reconnect, encrypted export/import, duplicate and independent forgetting');clearTimeout(timer);await fixture.close();app.exit(0);
+}catch(e){console.error(e);clearTimeout(timer);await fixture.close();app.exit(1);}});

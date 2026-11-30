@@ -18,7 +18,12 @@ function validatePayload(input) {
   });
   const passwordIds = new Set();
   const passwords = input.passwords.map(item => { if (!item || !ids.has(item.id) || passwordIds.has(item.id) || typeof item.password !== 'string' || item.password.length > 4096) throw Error('Contraseña de conexión no válida.'); passwordIds.add(item.id); return { id: item.id, password: item.password }; });
-  return { format: 'LQTAC Connections', version: 1, profiles, groups, passwords };
+  let sshPasswords;
+  if(input.sshPasswords!==undefined){
+    if(!Array.isArray(input.sshPasswords)||input.sshPasswords.length>profiles.length)throw Error('Contraseñas SSH no válidas.');
+    const seen=new Set();sshPasswords=input.sshPasswords.map(item=>{const profile=profiles.find(p=>p.id===item?.id);if(!profile||profile.method!=='ssh'||profile.sshAuth!=='password'||seen.has(item.id)||typeof item.password!=='string'||item.password.length>4096)throw Error('Contraseña SSH no válida.');seen.add(item.id);return {id:item.id,password:item.password};});
+  }
+  return { format: 'LQTAC Connections', version: 1, profiles, groups, passwords, ...(sshPasswords===undefined?{}:{sshPasswords}) };
 }
 function checkPassphrase(value) { if (typeof value !== 'string' || value.length < 8 || value.length > 1024) throw Error('La contraseña del archivo debe tener entre 8 y 1024 caracteres.'); }
 async function encryptPackage(payload, passphrase) {
@@ -43,9 +48,10 @@ async function decryptPackage(content, passphrase) {
 }
 async function restorePackage(connections, credentials, payload) {
   const value=validatePayload(payload);
-  if (value.passwords.length && !credentials.storage.isEncryptionAvailable()) throw Error('No está disponible el almacenamiento seguro de contraseñas en este equipo.');
+  if ((value.passwords.length || value.sshPasswords?.length) && !credentials.storage.isEncryptionAvailable()) throw Error('No está disponible el almacenamiento seguro de contraseñas en este equipo.');
   const encrypted = Object.create(null);
   for (const item of value.passwords) encrypted[item.id]=credentials.storage.encryptString(item.password).toString('base64');
+  for (const item of value.sshPasswords||[]) encrypted['ssh:'+item.id]=credentials.storage.encryptString(item.password).toString('base64');
   return connections.mutate(async () => {
     await credentials.pending;
     const previous = { profiles: await connections.list(), groups: await connections.groups(), passwords: await credentials.read() };
@@ -59,7 +65,7 @@ async function restorePackage(connections, credentials, payload) {
       catch { throw Error('No se pudo completar ni revertir la restauración. Revisa las copias de tus conexiones.'); }
       throw error;
     }
-    return { profiles:value.profiles.length, groups:value.groups.length, passwords:value.passwords.length };
+    return { profiles:value.profiles.length, groups:value.groups.length, passwords:value.passwords.length, sshPasswords:value.sshPasswords?.length||0 };
   });
 }
 module.exports = { encryptPackage, decryptPackage, validatePayload, restorePackage, MAX_BYTES };

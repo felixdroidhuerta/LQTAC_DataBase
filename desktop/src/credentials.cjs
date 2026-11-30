@@ -7,5 +7,9 @@ class CredentialStore {
  change(action){const op=this.pending.then(async()=>{const v=await this.read();action(v);await fs.mkdir(path.dirname(this.file),{recursive:true});await fs.writeFile(this.file+'.tmp',JSON.stringify(v),{mode:0o600});await fs.rename(this.file+'.tmp',this.file);});this.pending=op.catch(()=>{});return op;}
  set(id,password){if(!this.storage.isEncryptionAvailable())throw Error('El almacenamiento seguro no está disponible.');const v=this.storage.encryptString(password).toString('base64');return this.change(data=>{data[id]=v;});}
  remove(ids){return this.change(data=>{for(const id of ids)delete data[id];});}
- copy(from,to){return this.change(data=>{if(typeof data[from]==='string')data[to]=data[from];});}
+ copy(from,to){return this.change(data=>{for(const prefix of ['', 'ssh:'])if(typeof data[prefix+from]==='string')data[prefix+to]=data[prefix+from];});}
+ hasSSH(id){return this.has('ssh:'+id);}
+ getSSH(id){return this.get('ssh:'+id);}
+ setSSH(id,password){return this.set('ssh:'+id,password);}
+ removeProfiles(ids){return this.remove(ids.flatMap(id=>[id,'ssh:'+id]));}
 } module.exports={CredentialStore};

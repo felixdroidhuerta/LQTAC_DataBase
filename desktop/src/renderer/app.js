@@ -521,10 +521,10 @@ function openConnectionBackup(mode) {
   connectionBackupMode=mode;
   const exporting=mode==='export'||mode==='full-export',full=mode.startsWith('full-');
   $('#connection-backup-title').textContent=exporting?'Exportar conexiones':'Importar conexiones';
-  $('#connection-backup-description').textContent=exporting?'La copia incluirá conexiones, grupos y contraseñas guardadas. Elige una contraseña para cifrar el archivo .foxdb. Guárdala: la necesitarás para restaurarlo.':'Introduce la contraseña de la copia y selecciona el archivo .foxdb o .lqtdb. Después podrás revisar el resumen antes de restaurar.';
+  $('#connection-backup-description').textContent=exporting?'La copia incluirá conexiones, grupos y contraseñas guardadas de base de datos y SSH. Elige una contraseña para cifrar el archivo .foxdb. Guárdala: la necesitarás para restaurarlo.':'Introduce la contraseña de la copia y selecciona el archivo .foxdb o .lqtdb. Después podrás revisar el resumen antes de restaurar.';
   if(full){
     $('#connection-backup-title').textContent=exporting?'Exportar todo':'Importar todo';
-    $('#connection-backup-description').textContent=exporting?'Guarda conexiones, grupos, contraseñas guardadas, dashboards, favoritos SQL, ajustes y consultas guardadas en la interfaz en un único archivo .foxdb cifrado. No incluye las bases de datos del servidor ni archivos externos SQL o SQLite. Conserva la contraseña para restaurarlo.':'Selecciona una copia completa .foxdb e introduce su contraseña. Se mostrará un resumen antes de sustituir la configuración actual. Desconecta las bases de datos y guarda los cambios pendientes antes de continuar.';
+    $('#connection-backup-description').textContent=exporting?'Guarda conexiones, grupos, contraseñas guardadas de base de datos y SSH, dashboards, favoritos SQL, ajustes y consultas guardadas en la interfaz en un único archivo .foxdb cifrado. No incluye las bases de datos del servidor ni archivos externos SQL o SQLite. Conserva la contraseña para restaurarlo.':'Selecciona una copia completa .foxdb e introduce su contraseña. Se mostrará un resumen antes de sustituir la configuración actual. Desconecta las bases de datos y guarda los cambios pendientes antes de continuar.';
   }
   $('#connection-backup-password').value=''; $('#connection-backup-confirm').value='';
   $('#connection-backup-confirm-label').hidden=!exporting;
@@ -549,10 +549,10 @@ $('#connection-backup-form').onsubmit=async event=>{
     if(mode==='full-export'){
       const state={};for(const key of Object.keys(localStorage))if(/^lqtac\./.test(key))state[key]=localStorage.getItem(key);
       const result=await api.exportAll(password,state);
-      if(result){$('#connection-backup-dialog').close();notify(`Copia completa exportada: ${result.profiles} conexiones, ${result.passwords} contraseñas y ${result.dashboards} dashboards.`);}
+      if(result){$('#connection-backup-dialog').close();notify(`Copia completa exportada: ${result.profiles} conexiones, ${result.passwords} contraseñas de base de datos y ${result.sshPasswords||0} contraseñas SSH y ${result.dashboards} dashboards.`);}
     }else if(mode==='full-import'){
       const result=await api.prepareFullImport(password);if(!result)return;
-      if(!confirm(`La copia contiene ${result.profiles} conexiones, ${result.groups} grupos, ${result.passwords} contraseñas, ${result.dashboards} dashboards y ${result.favorites} favoritos SQL.\n\nSe sustituirá la configuración actual y se recargará la aplicación. Los cambios pendientes en resultados no se guardan. Se conservará una copia local de los archivos anteriores.\n\n¿Importar todo?`)){await api.cancelFullImport(result.token);return;}
+      if(!confirm(`La copia contiene ${result.profiles} conexiones, ${result.groups} grupos, ${result.passwords} contraseñas de base de datos y ${result.sshPasswords||0} contraseñas SSH, ${result.dashboards} dashboards y ${result.favorites} favoritos SQL.\n\nSe sustituirá la configuración actual y se recargará la aplicación. Los cambios pendientes en resultados no se guardan. Se conservará una copia local de los archivos anteriores.\n\n¿Importar todo?`)){await api.cancelFullImport(result.token);return;}
       const restored=await api.finishFullImport(result.token);
       for(const key of Object.keys(localStorage))if(/^lqtac\./.test(key))localStorage.removeItem(key);
       for(const [key,value]of Object.entries(restored.localStorage))localStorage.setItem(key,value);
@@ -564,7 +564,7 @@ $('#connection-backup-form').onsubmit=async event=>{
     } else {
       const result=await api.prepareConnectionImport(password);
       if(!result)return;
-      if(!confirm(`La copia contiene ${result.profiles} conexiones, ${result.groups} grupos y ${result.passwords} contraseñas guardadas.\n\nSe sustituirá toda la configuración actual de conexiones y grupos. Desconecta primero los servidores. Se conservará una copia local de la configuración anterior.\n\n¿Restaurar esta copia?`)){await api.cancelConnectionImport(result.token);return;}
+      if(!confirm(`La copia contiene ${result.profiles} conexiones, ${result.groups} grupos y ${result.passwords} contraseñas de base de datos y ${result.sshPasswords||0} contraseñas SSH guardadas.\n\nSe sustituirá toda la configuración actual de conexiones y grupos. Desconecta primero los servidores. Se conservará una copia local de la configuración anterior.\n\n¿Restaurar esta copia?`)){await api.cancelConnectionImport(result.token);return;}
       await api.finishConnectionImport(result.token);
       $('#connection-backup-dialog').close(); await loadProfiles();
       notify(`Copia restaurada: ${result.profiles} conexiones y ${result.groups} grupos.`);
@@ -608,7 +608,7 @@ async function requestRemote(profile) {
 }
 async function connectSavedOrPrompt(profile, resumeTab=null) {
   const status = await api.credentialStatus(profile.id);
-  if (status.saved && !(profile.method==='ssh'&&profile.sshAuth==='password')) {
+  if (status.saved && (!(profile.method==='ssh'&&profile.sshAuth==='password')||status.sshSaved)) {
     let data;
     try { data = await api.connectProfile(profile.id, null, true); }
     catch (error) {
@@ -638,6 +638,9 @@ async function openCredentials(profile,resumeTab=null) {
   const status = await api.credentialStatus(profile.id);
   $('#remember-password').checked = status.saved;
   $('#remember-password').disabled = !status.available;
+  $('#remember-ssh-password').checked=!!status.sshSaved;
+  $('#remember-ssh-password').disabled=!status.available;
+  $('#ssh-password').placeholder=status.sshSaved?'Dejar vacío para usar la contraseña SSH guardada':'';
   $('#connection-password').placeholder = status.saved ? 'Dejar vacío para usar la contraseña guardada' : '';
   $('#credentials-hint').textContent = status.available ? 'Opcional: la contraseña se guarda cifrada con la protección de este equipo.' : 'El almacenamiento seguro no está disponible en este equipo.';
   $('#credentials-message').textContent = '';
@@ -655,14 +658,15 @@ async function authenticate(testOnly) {
   try {
     const id = credentialProfile.id;
     const input = $('#connection-password').value;
-    const saved = (await api.credentialStatus(id)).saved;
+    const status = await api.credentialStatus(id),saved=status.saved;
     const password = !input && saved ? null : input;
+    const sshInput=$('#ssh-password').value,sshPassword=!sshInput&&status.sshSaved?null:sshInput;
     if (testOnly) {
-      await api.testProfile(id, password, $('#ssh-password').value);
+      await api.testProfile(id, password, sshPassword);
       $('#credentials-message').textContent = 'Conexión correcta. Puedes conectar con esta configuración.';
     } else {
       const resumeTab=credentialResumeTab;
-      const data = await api.connectProfile(id, password, $('#remember-password').checked, $('#ssh-password').value);
+      const data = await api.connectProfile(id, password, $('#remember-password').checked, sshPassword, $('#remember-ssh-password').checked);
       $('#connection-password').value = '';
       dialog.close(); credentialProfile = null;
       await finishRemoteConnection(id, data, resumeTab);

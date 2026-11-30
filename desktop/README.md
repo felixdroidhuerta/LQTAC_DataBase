@@ -19,7 +19,13 @@ La presencia de `portable.json` activa el almacenamiento de conexiones, borrador
 
 `node desktop/test/portable-smoke.cjs`, desde la raíz del repositorio y sobre un paquete recién generado, abre el ejecutable real, comprueba el logo, ejecuta SQLite y verifica la persistencia de preferencias tras reiniciar; elimina únicamente su Data de prueba. No contacta servidores externos.
 
+## Actualización 0.2.7 — 30/11/2026
+
+Guardado opcional de contraseñas SSH, reconexión directa con credenciales guardadas y exportación/importación cifrada de ambas contraseñas. Incluye la copia de columnas completas y la mejora de contraste de puntuación SQL.
+
 ## Arranque de desarrollo
+
+Las conexiones SSH con usuario y contraseña permiten recordar la contraseña del túnel mediante una casilla independiente de la contraseña de la base de datos. Ambas se guardan cifradas con la protección del equipo. Si las dos están guardadas, la conexión se abre sin pedirlas. Las contraseñas SSH guardadas se incluyen en las exportaciones cifradas `.foxdb` de conexiones y en «Exportar todo», se restauran en el equipo de destino y se conservan al duplicar perfiles. Las copias anteriores siguen siendo importables; no contienen contraseñas SSH. «Olvidar contraseña guardada» elimina las dos credenciales del perfil.
 
 Con Node.js y npm instalados, desde `desktop`:
 
